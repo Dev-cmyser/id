@@ -471,13 +471,21 @@ namespace $.$$ {
 
 		grant_send() {
 
-			const sent = this.grant_save()
-			const { origin, ... data } = sent
-			$mol_wire_sync( this ).grant_upload( data.pointer )
+			const { origin, grant, ... data } = this.grant_save()
+			const pack = this.grant_pack( grant )
 
-			this.$.$mol_dom_context.opener?.postMessage( { bog_id: 'grant', ... data }, origin )
+			this.$.$mol_dom_context.opener?.postMessage( { bog_id: 'grant', ... data, pack }, origin, [ pack ] )
 			this.request( null )
 
+			const wait = new Promise( done => setTimeout( done, 10_000 ) )
+			Promise.race([ this.grant_upload( data.pointer ), wait ]).finally( ()=> this.$.$mol_dom_context.close() )
+
+		}
+
+		grant_pack( grant: $bog_id_grant ) {
+			const lands = [ this.grant_pointer( grant ), ... this.grant_lands( grant ) ]
+			const pack = $giper_baza_pack.make( lands.flatMap( land => land.diff_parts() ) )
+			return pack.buffer.slice( pack.byteOffset, pack.byteOffset + pack.byteLength )
 		}
 
 		async grant_upload( pointer: string ) {
@@ -503,6 +511,7 @@ namespace $.$$ {
 
 			return {
 				origin,
+				grant,
 				lord: this.lord(),
 				name: this.name(),
 				pointer: grant.Pointer()?.val() ?? '',

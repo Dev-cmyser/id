@@ -23,6 +23,7 @@ namespace $.$$ {
 			this.armed( '' )
 			const pass = this.$.$giper_baza_auth.current().pass().toString()
 			this.$.$bog_id_login( this.provider(), pass, this.scope() )
+				.then( given => $mol_wire_async( this.$ ).$bog_id_land_take( given ) )
 				.then( grant => this.grant( grant ) )
 				.catch( error => this.error( error.message ) )
 		}

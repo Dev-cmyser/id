@@ -24,6 +24,7 @@ namespace $.$$ {
 
 		login() {
 			this.$.$bog_id_login( this.provider(), this.pass().toString(), 'notes' )
+				.then( given => $mol_wire_async( this.$ ).$bog_id_land_take( given ) )
 				.then( grant => this.grant( grant ) )
 				.catch( $mol_fail_log )
 		}

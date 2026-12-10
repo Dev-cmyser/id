@@ -4,9 +4,30 @@ namespace $ {
 	export function $bog_id_land( this: $, pointer: string ) {
 
 		const glob = this.$giper_baza_glob
-		const link = glob.Land( new $giper_baza_link( pointer ) ).Data( $giper_baza_atom_text ).val()
+		const head = glob.Land( new $giper_baza_link( pointer ) )
+		head.persisted( true )
 
-		return link ? glob.Land( new $giper_baza_link( link ) ) : null
+		const link = head.Data( $giper_baza_atom_text ).val()
+		if( !link ) return null
+
+		const land = glob.Land( new $giper_baza_link( link ) )
+		land.persisted( true )
+
+		return land
+	}
+
+	/** Puts Units from Giper ID popup to local Base, so granted Land is readable without master */
+	export function $bog_id_land_take( this: $, given: $bog_id_login_given ): $bog_id_login_grant {
+
+		const { pack, ... grant } = given
+		if( !pack ) return grant
+
+		const parts = new $giper_baza_pack( pack ).parts()
+		for( const [ link ] of parts ) this.$giper_baza_glob.Land( new $giper_baza_link( link ) ).persisted( true )
+		this.$giper_baza_glob.apply_parts( parts )
+		this.$mol_storage.persisted( true )
+
+		return grant
 	}
 
 	/** Has Land got everything that master knows */
