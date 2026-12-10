@@ -140,6 +140,9 @@
 	pack molefy git \https://github.com/b-on-g/molefy.git
 	pack basket git \https://github.com/b-on-g/basket.git
 	pack dock git \https://github.com/b-on-g/dock.git
+	pack chatmvp git \https://github.com/b-on-g/chatmvp.git
+	pack bazabench git \https://github.com/b-on-g/bazabench.git
+	pack hyperwar git \https://github.com/b-on-g/hyperwar.git
 \/giper
 	pack balls git \https://github.com/giper-dev/balls.git
 	pack baza git \https://github.com/giper-dev/baza.git

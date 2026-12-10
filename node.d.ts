@@ -1571,7 +1571,7 @@ declare namespace $ {
         static unwatched<Result>(side_effect: () => Result, affected_dir: string): Result;
         reset(): void;
         modified(): Date | null;
-        version(): string;
+        version(reset?: null): string;
         protected info(path: string): null | $mol_file_stat;
         protected ensure(): void;
         protected drop(): void;
@@ -1595,7 +1595,7 @@ declare namespace $ {
             readonly ctime: Date;
         };
         clone(to: string): this | null;
-        watcher(): {
+        watcher(): null | {
             destructor(): void;
         };
         exists(next?: boolean): boolean;
@@ -1631,7 +1631,7 @@ declare namespace $ {
     function $mol_file_node_buffer_normalize(buf: Buffer<ArrayBuffer>): Uint8Array<ArrayBuffer>;
     class $mol_file_node extends $mol_file {
         static relative<This extends typeof $mol_file>(this: This, path: string): InstanceType<This>;
-        watcher(reset?: null): {
+        watcher(reset?: null): null | {
             destructor(): void;
         };
         protected info(path: string): $mol_file_stat | null;
@@ -39394,8 +39394,23 @@ declare namespace $ {
 }
 
 declare namespace $ {
+    type $bog_id_login_grant = {
+        lord: string;
+        name: string;
+        pointer: string;
+    };
+    type $bog_id_login_given = $bog_id_login_grant & {
+        pack: ArrayBuffer | null;
+    };
+    /** Opens Giper ID popup, sends app Pass and resolves with Pointer to granted Land and Pack of its Units */
+    function $bog_id_login(provider: string, pass: string, scope: string): Promise<$bog_id_login_given>;
+}
+
+declare namespace $ {
     /** Resolves Pointer from Giper ID grant to current data Land */
     function $bog_id_land(this: $, pointer: string): $giper_baza_land | null;
+    /** Puts Units from Giper ID popup to local Base, so granted Land is readable without master */
+    function $bog_id_land_take(this: $, given: $bog_id_login_given): $bog_id_login_grant;
     /** Has Land got everything that master knows */
     function $bog_id_land_synced(this: $, str: string): boolean;
     /** What master really has for Land, asked by separate connection */
@@ -40359,10 +40374,12 @@ declare namespace $.$$ {
         approve(): void;
         reject(): void;
         grant_send(): void;
+        grant_pack(grant: $bog_id_grant): ArrayBuffer;
         grant_upload(pointer: string): Promise<void>;
         upload_lands(pointer: string): $giper_baza_land[];
         grant_save(): {
             origin: string;
+            grant: $bog_id_grant;
             lord: string;
             name: string;
             pointer: string;

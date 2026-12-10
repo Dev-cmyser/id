@@ -8,7 +8,8 @@
 2. `$bog_id_login( provider, pass, scope )` открывает попап Гипер ID.
 3. Попап шлёт `{ bog_id: 'ready' }` открывшему окну, получает `{ bog_id: 'request', pass, scope }`. Приложение определяется по `event.origin`, а на общем с провайдером origin по папке открывшей страницы.
 4. Пользователь разрешает. На пару «приложение + scope» Гипер ID заводит два зашифрованных ленда: указатель и данные. Pass получает `read` на указатель и `post` на данные.
-5. Приложение получает `{ lord, name, pointer }` и находит ленд данных через `$bog_id_land( pointer )`.
+5. Приложение получает `{ lord, name, pointer, pack }`. В `pack` юниты указателя и лендов данных вместе с правами, `$bog_id_land_take` кладёт их в локальную Базу, поэтому ленд читается сразу, без мастера. Ленд данных находится через `$bog_id_land( pointer )`, он и указатель хранятся на устройстве.
+6. Попап отправляет ленды мастеру для других устройств и закрывается сам, не дольше чем через 10 секунд.
 
 Тот же сайт с другого устройства приходит с другим Pass и получает права на тот же ленд.
 
@@ -31,7 +32,8 @@ Passkey с расширением PRF хранит лорд в `user.id`. Его
 `$bog_id_login` зависит только от DOM. Для своего Pass и чтения ленда нужна Гипер База из npm.
 
 ```js
-const { lord, name, pointer } = await $bog_id_login( 'https://dev-cmyser.github.io/id/', pass, 'notes' )
+const given = await $bog_id_login( 'https://dev-cmyser.github.io/id/', pass, 'notes' )
+const { lord, name, pointer } = await $mol_wire_async( $ ).$bog_id_land_take( given )
 const land = $bog_id_land( pointer )
 ```
 

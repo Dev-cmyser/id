@@ -4366,6 +4366,7 @@ var $;
         }
         static changed = new Set;
         static frame = null;
+        // path with unix slashes
         static changed_add(type, path) {
             if (/([\/\\]\.|___$)/.test(path))
                 return;
@@ -4401,12 +4402,34 @@ var $;
             // на каждом перезапуске они применятся
             // Пока run выполняется, изменения накапливаются, в конце run вызывается flush
             // Пока применяются изменения, run должен ожидать конца flush
+            // file.reset тут нужно вызывать до parent.sub(null), т.к.
+            // если не создать file, а сразу вытянуть его exists
+            // в этом же тике создать его
+            // и сбросить file.parent.sub(null) до file.reset
+            // то parent.sub вернет старый список
+            // sub же поменяется на следующем тике, т.к. exists у file поменяется после reset
+            // при выполнении одного action, мы об этом не узнаем
+            // В отдельном цикле для оптимизации, что б не перечитывать один и тот же parent.sub несколько раз
+            const parents = new Set();
             for (const file of this.changed) {
-                const parent = file.parent();
                 try {
-                    if ($mol_wire_probe(() => parent.sub()))
-                        parent.sub(null);
                     file.reset();
+                }
+                catch (error) {
+                    if ($mol_fail_catch(error))
+                        $mol_fail_log(error);
+                }
+                const parent = file.parent();
+                // если никто не вытягивал sub, то и перечитывать не надо
+                if (!$mol_wire_probe(() => parent.sub()))
+                    continue;
+                parents.add(parent);
+            }
+            for (const parent of parents) {
+                try {
+                    // если файл добавили, а parent.sub где-то вытянули ранее, то parent никак не узнает про этот kid
+                    // надо перечитать parent.sub
+                    parent.sub(null);
                 }
                 catch (error) {
                     if ($mol_fail_catch(error))
@@ -4458,12 +4481,19 @@ var $;
             }
         }
         reset() {
-            this.stat(null);
+            this.version(null);
         }
         modified() { return this.stat()?.mtime ?? null; }
-        version() {
-            const next = this.stat()?.mtime.getTime().toString(36).toUpperCase() ?? '';
-            // console.log('version', next, this.path())
+        version(reset) {
+            const prev = $mol_wire_probe(() => this.version());
+            let next = this.stat(reset)?.mtime.getTime().toString(36).toUpperCase() ?? '';
+            // разрешение у mtime: exfat - 10ms, fat32 - 2s, hfs+, ext3 - 1s
+            // и файл может поменяться второй раз быстро, а mtime останется старым
+            // если вотчер вызывает reset -> version(null) и mtime не поменялся,
+            // считаем, что версия все же поменялась
+            // и вместо mtime берем текущее время
+            if (reset === null && prev === next)
+                next = Date.now().toString(36).toUpperCase();
             return next;
         }
         info(path) { return null; }
@@ -4550,9 +4580,7 @@ var $;
             // 	console.warn(`${constructor}.watcher() not implemented`)
             // 	constructor.watcher_warned = true
             // }
-            return {
-                destructor() { }
-            };
+            return null;
         }
         exists(next) {
             const exists = Boolean(this.stat());
@@ -4762,6 +4790,10 @@ var $;
             if (!root && !this.exists())
                 return super.watcher();
             let watcher;
+            const host = this.constructor;
+            // Если вотчер был вытянут, но упал/поднялся, могло что-то поменяться в это время, надо принудительно ресетить
+            if (reset === null)
+                host.changed_add('rename', path);
             try {
                 // Между exists и watch файл может удалиться, в любом случае надо обрабатывать ENOENT
                 watcher = $node.fs.watch(path);
@@ -4778,17 +4810,25 @@ var $;
                 return super.watcher();
             }
             watcher.on('change', (type, name) => {
-                if (!name)
-                    return;
-                const path = $node.path.join(this.path(), name.toString());
-                this.constructor.changed_add(type, path);
+                // в некоторых os name может быть пустым, но изменения были, нельзя игнорить, берем path тогда
+                // если в папке создался/удалился файл, то watch на папке может в name вернуть имя файла, а не папки
+                // В windows есть несколько ситуаций, когда watch вернет \\?\C:\.. в пути, это надо вырезать регуляркой
+                // https://github.com/nodejs/node/issues/62446#event-24300199150
+                // https://github.com/expo/expo/pull/48978#1
+                // https://github.com/nodejs/node/issues/65837#1
+                // https://github.com/nodejs/node/issues/61398#1
+                name = name?.toString().replace(/^[\\\/]*\?[\\\/]/, '') ?? '';
+                // windows может в некоторых версиях node вернуть абсолютный путь в name
+                let full_path = name && $node.path.isAbsolute(name) ? name : $node.path.join(path, name);
+                full_path = full_path.replace(/\\/g, '/');
+                host.changed_add(type, full_path);
             });
             watcher.on('error', e => this.$.$mol_fail_log(e));
             let destructed = false;
             watcher.on('close', () => {
                 // Если в процессе работы вотчер сам закрылся, надо его переоткрыть
                 if (!destructed)
-                    setTimeout(() => $mol_wire_async(this).watcher(null), 500);
+                    setTimeout(() => destructed ? null : $mol_wire_async(this).watcher(null), 500);
             });
             return {
                 destructor() {
@@ -9674,6 +9714,7 @@ var $;
 "use strict";
 var $;
 (function ($) {
+    const Actives = new WeakMap();
     const Passives = new WeakMap();
     /** Glob synchronizer */
     class $giper_baza_yard extends $mol_object {
@@ -9824,7 +9865,10 @@ var $;
             }
         }
         port_lands_active(port) {
-            return new $mol_wire_set();
+            let actives = Actives.get(port);
+            if (!actives)
+                Actives.set(port, actives = new $mol_wire_set);
+            return actives;
         }
         port_lands_passive(port) {
             let passives = Passives.get(port);
@@ -10018,9 +10062,6 @@ var $;
     __decorate([
         $mol_mem
     ], $giper_baza_yard.prototype, "masters", null);
-    __decorate([
-        $mol_mem_key
-    ], $giper_baza_yard.prototype, "port_lands_active", null);
     __decorate([
         $mol_mem
     ], $giper_baza_yard.prototype, "lands_alive", null);
@@ -18308,7 +18349,7 @@ var $;
 "use strict";
 var $;
 (function ($) {
-    /** Opens Giper ID popup, sends app Pass and resolves with Pointer to granted Land */
+    /** Opens Giper ID popup, sends app Pass and resolves with Pointer to granted Land and Pack of its Units */
     function $bog_id_login(provider, pass, scope) {
         const win = $mol_dom_context;
         const origin = new URL(provider, win.location.href).origin;
@@ -18338,14 +18379,13 @@ var $;
                     popup.postMessage({ bog_id: 'request', pass, scope }, origin);
                 if (data?.bog_id === 'deny')
                     finish(new Error('Access denied'));
-                if (data?.bog_id === 'grant') {
-                    popup.close();
+                if (data?.bog_id === 'grant')
                     finish(null, {
                         lord: String(data.lord),
                         name: String(data.name ?? ''),
                         pointer: String(data.pointer),
+                        pack: data.pack instanceof ArrayBuffer ? data.pack : null,
                     });
-                }
             };
             win.addEventListener('message', listen);
         });
@@ -18360,10 +18400,29 @@ var $;
     /** Resolves Pointer from Giper ID grant to current data Land */
     function $bog_id_land(pointer) {
         const glob = this.$giper_baza_glob;
-        const link = glob.Land(new $giper_baza_link(pointer)).Data($giper_baza_atom_text).val();
-        return link ? glob.Land(new $giper_baza_link(link)) : null;
+        const head = glob.Land(new $giper_baza_link(pointer));
+        head.persisted(true);
+        const link = head.Data($giper_baza_atom_text).val();
+        if (!link)
+            return null;
+        const land = glob.Land(new $giper_baza_link(link));
+        land.persisted(true);
+        return land;
     }
     $.$bog_id_land = $bog_id_land;
+    /** Puts Units from Giper ID popup to local Base, so granted Land is readable without master */
+    function $bog_id_land_take(given) {
+        const { pack, ...grant } = given;
+        if (!pack)
+            return grant;
+        const parts = new $giper_baza_pack(pack).parts();
+        for (const [link] of parts)
+            this.$giper_baza_glob.Land(new $giper_baza_link(link)).persisted(true);
+        this.$giper_baza_glob.apply_parts(parts);
+        this.$mol_storage.persisted(true);
+        return grant;
+    }
+    $.$bog_id_land_take = $bog_id_land_take;
     /** Has Land got everything that master knows */
     function $bog_id_land_synced(str) {
         const link = new $giper_baza_link(str);
@@ -18453,6 +18512,7 @@ var $;
             }
             login() {
                 this.$.$bog_id_login(this.provider(), this.pass().toString(), 'notes')
+                    .then(given => $mol_wire_async(this.$).$bog_id_land_take(given))
                     .then(grant => this.grant(grant))
                     .catch($mol_fail_log);
             }
@@ -21452,6 +21512,42 @@ var $;
         'decode empty string'() {
             const encoded = new Uint8Array([]);
             $mol_assert_equal($mol_charset_decode(encoded), '');
+        },
+    });
+})($ || ($ = {}));
+
+;
+"use strict";
+var $;
+(function ($) {
+    function temp_dir(task) {
+        const path = $node.fs.mkdtempSync($node.path.join($node.os.tmpdir(), 'mol_file_'));
+        try {
+            task(path);
+        }
+        finally {
+            $node.fs.rmSync(path, { recursive: true, force: true });
+        }
+    }
+    $mol_test({
+        'cached listing gets file that was absent before'() {
+            temp_dir(path => {
+                class File extends $mol_file_node {
+                    watcher() {
+                        return { destructor() { } };
+                    }
+                }
+                $node.fs.writeFileSync($node.path.join(path, 'a'), '');
+                const dir = File.absolute(path);
+                const added = dir.resolve('b');
+                $mol_assert_equal(added.exists(), false);
+                $mol_assert_equal(dir.sub().map(file => file.name()), ['a']);
+                $mol_assert_equal(added.parent(), dir);
+                $node.fs.writeFileSync(added.path(), '');
+                File['changed_add']('rename', added.path());
+                File.flush();
+                $mol_assert_equal(dir.sub().map(file => file.name()).sort(), ['a', 'b']);
+            });
         },
     });
 })($ || ($ = {}));
@@ -25439,8 +25535,55 @@ var $;
 ;
 "use strict";
 var $;
-(function ($) {
+(function ($_1) {
     $mol_test({
+        async 'granted land and its pointer are kept on device'($) {
+            const grab = (name) => $mol_wire_async(() => {
+                const land = $.$giper_baza_glob.land_grab([[null, $giper_baza_rank_deny]]);
+                new $mol_wire_atom(name, () => $.$giper_baza_glob.Land(land.link())).fresh();
+                return land;
+            })();
+            const pointer = await grab('bog_id_land_test_pointer');
+            const data = await grab('bog_id_land_test_data');
+            await $mol_wire_async(pointer.Data($giper_baza_atom_text)).val(data.link().str);
+            pointer.persisted(false);
+            data.persisted(false);
+            const land = await $mol_wire_async($).$bog_id_land(pointer.link().str);
+            $mol_assert_equal([land, pointer.persisted(), data.persisted()], [data, true, true]);
+        },
+        async 'popup Pack goes to local Base, grant is returned without it'($) {
+            const land = $giper_baza_land.make({ $ });
+            land.post($giper_baza_link.hole, $giper_baza_link.hole, new $giper_baza_link('AA111111'), new Uint8Array([1]));
+            const parts = await $mol_wire_async(land).diff_parts();
+            const pack = $giper_baza_pack.make(parts);
+            const applied = [];
+            const kept = [];
+            const app = $.$mol_ambient({
+                $mol_storage: class extends $mol_storage {
+                    static persisted(next) {
+                        return next ?? false;
+                    }
+                },
+                $giper_baza_glob: class extends $giper_baza_glob {
+                    static Land(link) {
+                        return { persisted: () => kept.push(link.str) };
+                    }
+                    static apply_parts(parts) {
+                        for (const [link, part] of parts)
+                            applied.push(`${link} ${part.units.length}`);
+                    }
+                },
+            });
+            const grant = await $mol_wire_async(app).$bog_id_land_take({
+                lord: 'lord',
+                name: '',
+                pointer: 'pointer',
+                pack: pack.buffer.slice(pack.byteOffset, pack.byteOffset + pack.byteLength),
+            });
+            $mol_assert_equal(grant, { lord: 'lord', name: '', pointer: 'pointer' });
+            $mol_assert_equal(kept, [land.link().str]);
+            $mol_assert_equal(applied, [`${land.link().str} ${parts[0][1].units.length}`]);
+        },
         'land covers faces only when it has the latest time and all units of every peer'() {
             const master = new $giper_baza_face_map;
             const land = new $giper_baza_face_map;
